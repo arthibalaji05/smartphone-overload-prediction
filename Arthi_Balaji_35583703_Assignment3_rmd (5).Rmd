@@ -1,0 +1,267 @@
+---
+title: "fds_assignment_3"
+author: "Arthi Balaji"
+date: "2026-05-12"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+#loading the libraries 
+library(tidyverse)
+library(readr)
+library(caret)
+library(rpart)
+library(rpart.plot)
+```
+
+
+```{r}
+# The dataset is loaded into R using the read_csv() function.
+
+smartphone <- read_csv("Smartphone_Usage_And_Addiction_Analysis_7500_Rows.csv")
+head(smartphone)
+```
+The dataset is used for the analysis for the prediction of high risk of early cognitive overload. The dataset Smartphone Usage and Addiction Analysis contains behavior of 7500 individuals for 16 variables like Screen time, app usage, notification etc., sleep duration etc., indicators of stress etc.
+
+Dataset link: https://www.kaggle.com/datasets/algozee/smartphone-usage-and-addiction-analysis-dataset
+
+The dataset has been downloaded from the Kaggle site and it contains data regarding the behavior in smartphone. This is suitable for classification modelling as it contains the predictor variables and psychological dependent variable.
+
+The R packages that are used are tidyverse, caret, rpart. The analysis is suited for exploratory data analysis and for basic predictive modeling.
+
+```{r}
+#the dimensions of the dataset was examined using dim()
+dim(smartphone)
+```
+```{r}
+# The structure of the dataset was examined using glimpse() 
+glimpse(smartphone)
+```
+The dataset consists of:
+
+7,500 entries and 16 variables , with a combination of numeric and categorical features. 
+
+The numeric features are predominantly 'screen time', 'social media', 'gaming' and 'sleep' variables along with various other app-interaction metrics
+
+The categorical features are mostly related to 'stress', 'addiction' and impact on education.
+
+
+# Data structure understanding
+```{r}
+#The structure of the dataset was examined using summary().
+summary(smartphone)
+```
+
+The dataset is composed of 7500 observations and 16 variables, describing daily smartphone behaviors and the outcomes experienced as a result of these behaviors.
+
+The features include both:
+
+- Numerical features that describe the intensity of use (screen time, time spent on social media and gaming, amount of sleep, and number of notifications)
+- Categorical features that capture the psychological outcome (stress level, addiction level, effects on school work or other work-related aspects)
+
+This blend is useful because it permits the simultaneous analysis of how much and how often someone uses their phone along with the emotional, mental, and social effects of their usage. For this reason, it is appropriate for classification modeling predicting the chance of cognitive overload.
+
+
+# Data Quality Check
+```{r}
+#A missing value analysis was conducted to assess data quality.
+colSums(is.na(smartphone))
+```
+There were no missing values across any variables. The dataset therefore requires no imputation and is ready for analysis.
+
+
+# Data cleaning
+```{r}
+#Dropping ID columns that are not needed for modelling (preprocessing)
+smartphone_clean <- smartphone %>%
+  select(-transaction_id, -user_id)
+```
+I also discarded the ID columns to have the focus on the overload risk factors and to keep the smartphone usage variables, i.e. Screen time, social media time, gaming time, work/study time, sleep time, notifications, app opening and weekend screen time. Eight numerical behavioural variables will be used in the modelling stage as micro-behaviors during the day, that might be indicative of cognitive overload. The benefit of such a step is a decrease in noise, and a focus on behaviourally relevant information.
+
+
+# Descriptive statistics
+```{r}
+#A subset of numerical variables was selected to summarise smartphone usage behaviour
+numeric_vars <- smartphone_clean %>%
+  select(daily_screen_time_hours,
+         social_media_hours,
+         gaming_hours,
+         work_study_hours,
+         sleep_hours,
+         notifications_per_day,
+         app_opens_per_day,
+         weekend_screen_time)
+
+summary(numeric_vars)
+```
+Interesting findings:
+
+Screen time per day average: 7.5 hours
+
+Sleep per day average: 6.7 hours
+
+notifications: 134 per day on average
+
+More screen time at the weekend than during the week
+
+```{r}
+# Categorical variable count
+smartphone_clean %>% count(stress_level)
+
+smartphone_clean %>% count(addiction_level)
+```
+I used descriptive statistics to summarize these numeric behavioural features in order to get an intuition about the average usage behavior and individual differences in users. Users were found to spend around 7.5 h/day with their phones on average, but the spread of values was quite high. Users received about 134 notifications/day, also with a wide spread.
+
+
+#Exploratory data Analysis
+```{r}
+#Distribution of daily screen time
+ggplot(smartphone_clean,
+       aes(x = daily_screen_time_hours)) +
+  geom_histogram(binwidth = 1, fill = "steelblue", color = "white") +
+  labs(title = "Distribution of Daily Screen Time",
+       x = "Daily screen time (hours)",
+       y = "Count")
+```
+I then create a histogram to represent the distribution of daily screen time. Most people in this dataset are observed to be at approximately 5-10 hours a day, with a number near each extreme. This data shows that people typically engage in high screen usage. These observations may lead me to hypothesize that differences in usage that are somewhat smaller than the extreme highs, and thus less obvious, may be a factor in identifying overload. 
+
+```{r}
+#daily Screen time by stress level
+ggplot(smartphone_clean,
+       aes(x = stress_level,
+           y = daily_screen_time_hours)) +
+  geom_boxplot(fill = "indianred") +
+  labs(title = "Daily Screen Time by Stress Level",
+       x = "Stress level",
+       y = "Daily screen time (hours)")
+```
+I then break screen time down by stress level using boxplots. Those with high stress levels generally show higher median daily screen time, but the distributions between low, medium and high stress users are highly overlapping.
+
+```{r}
+#Sleep duration by addiction level
+ggplot(smartphone_clean,
+       aes(x = addiction_level,
+           y = sleep_hours)) +
+  geom_boxplot(fill = "darkseagreen") +
+  labs(title = "Sleep Duration by Addiction Level",
+       x = "Addiction level",
+       y = "Sleep hours per day")
+```
+Next, I plot hours of sleep against level of addiction. The box plots suggest that, if anything, the sleep duration of users at higher addiction levels is slightly shorter than that of the zero or low addiction groups, which is what would be expected if higher levels of screen usage lead to disrupted sleep, or potentially increased cognitive load. Once more there is a high amount of overlap, which reiterates the need for multifactor models. 
+
+# Correlations analysis
+```{r}
+correlation_matrix <- cor(numeric_vars)
+correlation_matrix
+```
+The matrix correlation of my variables also demonstrates relatively strong relationships between the screen-use measures of hours on social media and daily hours of screen use, among others, however most correlations appear to be of relatively moderate or weak strength, indicating relatively low multicollinearity and that perhaps the factors may be less intercorrelated than I first thought.
+
+#Feature engineering 
+creating overload_risk label
+```{r}
+smartphone_clean <- smartphone_clean %>%
+  mutate(overload_risk = case_when(
+    stress_level == "Low" ~ "Low",
+    stress_level == "Medium" ~ "Medium",
+    stress_level == "High" ~ "High",
+    TRUE ~ NA_character_
+  ))
+
+smartphone_clean %>%
+  count(overload_risk)
+```
+For the purposes of this demonstration, I am using the reported stress level as a proxy for overload risk, as the dataset does not have a direct measure of overload. I therefore generate a new ordinal label, overload_risk, using mapping Low stress to Low risk, Medium to Medium, and High to High.
+
+The resulting label distribution has a similar shape and proportion as the stress variable itself, with roughly equal numbers of each class. Despite having ordered levels, the decision tree can operate on this variable as nominal classification target. In doing so, I am able to frame this as a multiclass classification problem with classes which naturally have an order of severity, which is appropriate for an early-warning system for overload.
+
+```{r}
+prop.table(table(smartphone_clean$overload_risk))
+```
+This displays whether or not the target classes are imbalanced. Class imbalance can lead to poor model performance and could provide reasons for any model biases that occur toward the predictions.
+
+
+```{r}
+#preparing modelling dataset
+data_model <- smartphone_clean %>%
+  select(overload_risk,
+         daily_screen_time_hours,
+         social_media_hours,
+         gaming_hours,
+         work_study_hours,
+         sleep_hours,
+         notifications_per_day,
+         app_opens_per_day,
+         weekend_screen_time) %>%
+  drop_na()
+```
+This step of preparing the dataset for machine learning modelling begins by selecting the features pertinent to predicting the risk of cognitive overload. Those chosen include; screentime, socialmedia, gaming, workstudytime, sleeptime, notifications, appopens and weekendscreentime. The dependent variable, overloadrisk, is kept for classification purposes. All rows that contain NAs are then dropped using the dropna() function so that the model is trained on complete data only.
+
+```{r}
+# Make overload_risk an ordered factor (Low < Medium < High)
+data_model$overload_risk <- factor(
+  data_model$overload_risk,
+  levels = c("Low", "Medium", "High")
+)
+```
+The overload_risk variable has been represented as an ordered categorical factor (Low<Medium<High). However it is treated by decision tree model as an unordered multi-class classification problem, not as an ordered one.
+
+```{r}
+#Train-test split - A random seed is set to ensure reproducibility of the train-test split.
+set.seed(123)
+
+
+train_index <- createDataPartition(data_model$overload_risk,
+                                   p = 0.7,
+                                   list = FALSE)
+
+
+train_data <- data_model[train_index, ]
+test_data  <- data_model[-train_index, ]
+```
+The dataset is partitioned into training and testing sets, so we can measure the model performance on future (unseen) data. We are using around 70% for training the model, and 30% of observations are used for testing. Using the createDataPartition() we are keeping the proportion of overload risk levels on train and test sets. We have used the random seed for the data split so it is reproducible.
+
+```{r}
+# fitting a simple decision tree
+tree_model <- rpart(
+  overload_risk ~ .,
+  data   = train_data,
+  method = "class",
+  control = rpart.control(cp = 0.01)
+)
+```
+The rpart() function was used to fit a decision tree classification model to predict overload risk category based on smartphone behavioral variables. The formula overload_risk ~ . Means predicting the overload risk using all variables other than overload risk from the training data. The method option is set as 'class' because it is a multi-class classification problem. We applied a complexity parameter cp = 0.01 in the modeling. This parameter will allow pruning in order to prevent overfitting and increase the ability of generalizing from the trained model to new data.
+
+```{r}
+#plot decision tree
+rpart.plot(tree_model)
+```
+To present and make clear the classification process, the fitted decision tree model was visualized using rpart.plot(). The graph shows the partitioning processes based on behavioral features such as screen time, work or study hours, and sleep time to the three classes of overload risk level. Understanding the visual representation can help us determine which behavioral variables contribute the most to cognitive overload prediction.
+
+```{r}
+#predictions
+pred <- predict(
+  tree_model,
+  newdata = test_data,
+  type = "class"
+)
+```
+We predict overload risk for the test data using the trained decision tree model. The predict() function takes the model and unseen test_data, and classifies each instance into one of the overload risk classes: Low, Medium, or High. The parameter type = "class" was used to specify that we wanted class labels as predictions rather than predicted probabilities.
+
+
+```{r}
+#confusion matrix
+confusionMatrix(
+  factor(pred, levels = c("Low", "Medium", "High")),
+  factor(test_data$overload_risk,
+         levels = c("Low", "Medium", "High"))
+)
+
+```
+
+Performance of the decision tree model on the test data was evaluated using the confusion matrix. The model overall accuracy is roughly 35% which is only slightly better than the no-information rate of 34%. This indicates the model does not have any real prediction capabilities as it only offers slight improvement compared to random or majority class guesses. It seems there is strong bias toward classifying a class as the High overload risk class and the model has relatively high sensitivity for High class (0.87), however performance in Medium and Low categories is poor and is very poor for Low class sensitivity (0). This implies substantial overlap between behavioural features across different overload risk categories. While behavioral features hold some predictive power for overload risk, one decision tree is not able to perfectly separate each class. Models such as random forests and gradient boosting, coupled with enhanced feature engineering (such as temporal behavior and variation from individual baseline behavior), would be desirable in the future.
